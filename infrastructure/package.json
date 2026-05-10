@@ -2,7 +2,7 @@
   "name": "webco-infrastructure",
   "version": "1.0.0",
   "description": "Pulumi IaC for webco real estate platform",
-  "main": "index.js",
+  "main": "dist/main.js",
   "scripts": {
     "build": "tsc",
     "preview": "pulumi preview",

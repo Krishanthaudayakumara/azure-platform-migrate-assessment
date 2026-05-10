@@ -2,9 +2,6 @@ name: webco-realestate-platform
 runtime: nodejs
 description: Azure infrastructure for Australian real estate platform migration
 config:
-  azure:region:
-    description: Azure region for deployment
-    default: australiaeast
   environment:
     description: Environment name
     default: dev

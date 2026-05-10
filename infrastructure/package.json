@@ -1,0 +1,20 @@
+{
+  "name": "webco-infrastructure",
+  "version": "1.0.0",
+  "description": "Pulumi IaC for webco real estate platform",
+  "main": "index.js",
+  "scripts": {
+    "build": "tsc",
+    "preview": "pulumi preview",
+    "up": "pulumi up",
+    "destroy": "pulumi destroy"
+  },
+  "dependencies": {
+    "@pulumi/azure-native": "^2.0.0",
+    "@pulumi/pulumi": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.40",
+    "typescript": "^5.9.3"
+  }
+}

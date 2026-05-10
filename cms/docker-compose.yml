@@ -1,0 +1,122 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:14-alpine
+    container_name: directus-postgres
+    environment:
+      POSTGRES_DB: directus
+      POSTGRES_USER: directus
+      POSTGRES_PASSWORD: directus_dev_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U directus"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - directus_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: directus-redis
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - directus_network
+
+  directus:
+    image: directus/directus:latest
+    container_name: directus-cms
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # Core Configuration
+      KEY: your_secret_key_change_me_in_production
+      SECRET: your_secret_change_me_in_production
+      
+      # Database
+      DB_CLIENT: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: directus
+      DB_USER: directus
+      DB_PASSWORD: directus_dev_password
+      
+      # Cache (Redis)
+      CACHE_ENABLED: "true"
+      CACHE_STORE: redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_USERNAME: ""
+      REDIS_PASSWORD: ""
+      
+      # API Configuration
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: changeme
+      
+      # File Storage (local for development)
+      STORAGE_LOCATIONS: local
+      STORAGE_LOCAL_DRIVER: local
+      STORAGE_LOCAL_ROOT: ./uploads
+      
+      # Server
+      HOST: 0.0.0.0
+      PORT: 8055
+      PUBLIC_URL: http://localhost:8055
+      
+      # Extensions
+      EXTENSIONS_PATH: ./extensions
+      
+      # Rate limiting
+      RATE_LIMITER_ENABLED: "true"
+      RATE_LIMITER_STORE: redis
+    
+    ports:
+      - "8055:8055"
+    
+    volumes:
+      - directus_uploads:/directus/uploads
+      - directus_extensions:/directus/extensions
+      - directus_database:/directus/database
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8055/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    
+    networks:
+      - directus_network
+    
+    # Restart policy for local development
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  directus_uploads:
+    driver: local
+  directus_extensions:
+    driver: local
+  directus_database:
+    driver: local
+
+networks:
+  directus_network:
+    driver: bridge

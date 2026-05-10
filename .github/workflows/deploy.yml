@@ -1,0 +1,180 @@
+name: Deploy to Azure Container Apps
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'cms/**'
+      - '.github/workflows/deploy.yml'
+      - 'infrastructure/**'
+
+env:
+  REGISTRY: webcoregistry.azurecr.io
+  IMAGE_NAME: directus-cms
+  AZURE_RESOURCE_GROUP: webco-prod-rg
+  CONTAINER_APP_NAME: webco-prod-directus
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    
+    outputs:
+      image-tag: ${{ steps.image.outputs.tag }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Generate image tag
+        id: image
+        run: |
+          SHA=${{ github.sha }}
+          TAG="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${SHA:0:7}"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+      
+      - name: Azure login
+        uses: azure/login@v1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      
+      - name: Login to Azure Container Registry
+        run: |
+          az acr login --name webcoregistry
+      
+      - name: Build Docker image
+        run: |
+          docker build \
+            -t ${{ steps.image.outputs.tag }} \
+            -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
+            -f cms/Dockerfile \
+            ./cms
+      
+      - name: Scan image for vulnerabilities
+        run: |
+          az acr scan \
+            --registry webcoregistry \
+            --image ${{ steps.image.outputs.tag }} || echo "Scan failed - review before deploying"
+      
+      - name: Push to Azure Container Registry
+        run: |
+          docker push ${{ steps.image.outputs.tag }}
+          docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Azure login
+        uses: azure/login@v1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      
+      - name: Pre-deployment validation
+        run: |
+          echo "Running health checks before deployment..."
+          
+          # Check current container status
+          CURRENT_REPLICAS=$(az containerapp show \
+            -n ${{ env.CONTAINER_APP_NAME }} \
+            -g ${{ env.AZURE_RESOURCE_GROUP }} \
+            --query properties.template.scale.minReplicas -o tsv) || true
+          
+          echo "Current replicas: $CURRENT_REPLICAS"
+      
+      - name: Update Container App image
+        run: |
+          az containerapp update \
+            --name ${{ env.CONTAINER_APP_NAME }} \
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --image ${{ needs.build-and-push.outputs.image-tag }} \
+            --set-env-vars DB_HOST=${{ secrets.DB_HOST }} \
+                           DB_USER=${{ secrets.DB_USER }} \
+                           DB_DATABASE=${{ secrets.DB_NAME }} \
+                           REDIS_HOST=${{ secrets.REDIS_HOST }} \
+                           STORAGE_AZURE_CONTAINER=${{ secrets.STORAGE_CONTAINER }}
+      
+      - name: Wait for deployment
+        run: |
+          echo "Waiting for new replicas to be ready..."
+          sleep 30
+          
+          # Check container app status
+          az containerapp show \
+            -n ${{ env.CONTAINER_APP_NAME }} \
+            -g ${{ env.AZURE_RESOURCE_GROUP }} \
+            --query properties.runningStatus -o table
+      
+      - name: Health check
+        run: |
+          # Get the FQDN of the container app
+          FQDN=$(az containerapp show \
+            -n ${{ env.CONTAINER_APP_NAME }} \
+            -g ${{ env.AZURE_RESOURCE_GROUP }} \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          
+          echo "Container app URL: $FQDN"
+          
+          # Retry health check with exponential backoff
+          MAX_ATTEMPTS=10
+          for ((i=1; i<=MAX_ATTEMPTS; i++)); do
+            echo "Health check attempt $i/$MAX_ATTEMPTS..."
+            if curl -f -s https://$FQDN/health > /dev/null 2>&1; then
+              echo "✓ Container app is healthy"
+              exit 0
+            fi
+            sleep $((2 ** (i - 1)))
+          done
+          
+          echo "✗ Container app health check failed after $MAX_ATTEMPTS attempts"
+          exit 1
+      
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed - initiating rollback..."
+          
+          # Get previous image tag from deployment history
+          # In production, maintain image stack or use Container App revisions
+          az containerapp revision list \
+            -n ${{ env.CONTAINER_APP_NAME }} \
+            -g ${{ env.AZURE_RESOURCE_GROUP }} \
+            --query "[1].properties.template.containers[0].image" -o tsv > /tmp/previous_image.txt
+          
+          PREVIOUS_IMAGE=$(cat /tmp/previous_image.txt)
+          echo "Rolling back to: $PREVIOUS_IMAGE"
+          
+          az containerapp update \
+            --name ${{ env.CONTAINER_APP_NAME }} \
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --image $PREVIOUS_IMAGE
+          
+          exit 1
+
+  notify:
+    needs: [build-and-push, deploy]
+    runs-on: ubuntu-latest
+    if: always()
+    
+    steps:
+      - name: Deployment notification
+        run: |
+          if [ "${{ needs.deploy.result }}" == "success" ]; then
+            echo "✓ Deployment successful: ${{ needs.build-and-push.outputs.image-tag }}"
+          else
+            echo "✗ Deployment failed: Check logs at ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi

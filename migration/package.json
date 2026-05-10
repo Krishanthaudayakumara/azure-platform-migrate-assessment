@@ -1,0 +1,22 @@
+{
+  "name": "directus-migration",
+  "version": "1.0.0",
+  "description": "Sanity to Directus property listing migration",
+  "main": "dist/migrate.js",
+  "scripts": {
+    "build": "tsc",
+    "migrate": "ts-node migrate.ts",
+    "migrate:compiled": "node dist/migrate.js"
+  },
+  "dependencies": {
+    "axios": "^1.6.0",
+    "pino": "^8.16.0",
+    "pino-pretty": "^10.2.0",
+    "dotenv": "^16.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0",
+    "ts-node": "^10.9.0"
+  }
+}
